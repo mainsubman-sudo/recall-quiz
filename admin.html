@@ -148,6 +148,7 @@ function render() {
       <h1>📚 인출 퀴즈 관리</h1>
       <div class="spacer"></div>
       <span class="who">${esc(_user.email)}</span>
+      <button class="btn btn-sm" onclick="changePwModal()">비밀번호 변경</button>
       <button class="btn btn-sm" onclick="logout()">로그아웃</button>
     </header>
     <div class="subject-tabs">
@@ -530,6 +531,27 @@ function openModal(html) {
     `<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal">${html}</div></div>`;
 }
 function closeModal() { document.getElementById('modal-root').innerHTML = ''; }
+
+function changePwModal() {
+  openModal(`
+    <h3>비밀번호 변경</h3>
+    <div class="field"><label>새 비밀번호 (6자 이상)</label><input id="pw-new" type="password"></div>
+    <div class="field"><label>새 비밀번호 확인</label><input id="pw-new2" type="password" onkeydown="if(event.key==='Enter')doChangePw()"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal()">취소</button>
+      <button class="btn btn-primary" onclick="doChangePw()">변경</button>
+    </div>`);
+}
+async function doChangePw() {
+  const pw = document.getElementById('pw-new').value;
+  const pw2 = document.getElementById('pw-new2').value;
+  if (pw.length < 6) { toast('6자 이상 입력하세요'); return; }
+  if (pw !== pw2) { toast('두 입력이 일치하지 않습니다'); return; }
+  const { error } = await sb.auth.updateUser({ password: pw });
+  if (error) { toast('변경 실패: ' + error.message); return; }
+  closeModal();
+  toast('비밀번호가 변경되었습니다');
+}
 
 async function login() {
   const email = document.getElementById('li-email').value.trim();
