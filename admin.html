@@ -84,6 +84,20 @@
   .login-box h1 { font-size:19px; margin-bottom:18px; text-align:center; }
 
   .toast { position:fixed; bottom:28px; left:50%; transform:translateX(-50%); background:#111827; color:#fff; padding:10px 18px; border-radius:10px; font-size:14px; z-index:99; }
+
+  /* 모바일: 단원 사이드바를 상단 알약으로, 차시 행 줄바꿈, 표 가로 스크롤 */
+  @media (max-width: 720px) {
+    .layout { flex-direction:column; padding:12px; gap:12px; }
+    .units { width:100%; display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+    .units h3 { width:100%; padding:2px 4px 6px; }
+    .unit-item { display:inline-block; width:auto; padding:7px 13px; border:1px solid var(--line); border-radius:99px; font-size:13.5px; }
+    .unit-item.active { border-color:var(--pri); }
+    .lesson-row { flex-wrap:wrap; row-gap:6px; }
+    .lesson-name { flex:1 1 100%; }
+    .card { padding:14px; overflow-x:auto; }
+    header { padding:10px 14px; }
+    .subject-tabs { padding:0 10px; }
+  }
 </style>
 </head>
 <body>
