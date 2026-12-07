@@ -245,34 +245,40 @@ end$f$;
 create or replace function get_review_questions(p_quiz_id uuid, p_student_code text)
 returns jsonb
 language sql security definer set search_path = public as $f$
-  with latest as (
-    select distinct on (ans.question_id) ans.question_id, ans.is_correct, a.submitted_at
+  -- 복습 후보: 본 퀴즈에서 틀린 적이 있고, 그 "마지막 오답 이후" 복습 정답이 없는 문항.
+  -- 같은 퀴즈 재응시로 맞힌 것은 극복으로 치지 않음 (간격을 둔 복습 인출을 통과해야 졸업).
+  with cand as (
+    select ans.question_id,
+      max(a.submitted_at) filter (where not ans.is_review and not ans.is_correct) as last_wrong_main,
+      max(a.submitted_at) filter (where ans.is_review and ans.is_correct)        as last_ok_review,
+      max(a.submitted_at) filter (where not ans.is_correct)                      as last_wrong_any
     from answers ans join attempts a on a.id = ans.attempt_id
     where a.student_code = norm_student_code(p_student_code)
-    order by ans.question_id, a.submitted_at desc
+    group by ans.question_id
   ), pick as (
     select q.id, q.type, q.body,
       case when q.type = 'multi' then null else q.choices end as choices,
       case when q.type = 'multi' then jsonb_array_length(q.choices) end as blanks,
-      l.name as lesson_name, latest.submitted_at
-    from latest
-    join questions q on q.id = latest.question_id
+      l.name as lesson_name, c.last_wrong_any
+    from cand c
+    join questions q on q.id = c.question_id
     join quizzes z on z.id = q.quiz_id
     join lessons l on l.id = z.lesson_id
     join units u on u.id = l.unit_id
-    where latest.is_correct = false
+    where c.last_wrong_main is not null
+      and (c.last_ok_review is null or c.last_ok_review < c.last_wrong_main)
       and q.quiz_id <> p_quiz_id
       and u.subject_id = (
         select u2.subject_id from quizzes z2
         join lessons l2 on l2.id = z2.lesson_id
         join units u2 on u2.id = l2.unit_id
         where z2.id = p_quiz_id)
-    order by latest.submitted_at desc
+    order by c.last_wrong_any desc
     limit 2
   )
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', id, 'type', type, 'body', body, 'choices', choices, 'blanks', blanks,
-    'lesson_name', lesson_name) order by submitted_at desc), '[]'::jsonb)
+    'lesson_name', lesson_name) order by last_wrong_any desc), '[]'::jsonb)
   from pick;
 $f$;
 
