@@ -105,6 +105,7 @@
 <div id="modal-root"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="config.js"></script>
 <script>
 const sb = supabase.createClient(SUPA_URL, SUPA_ANON_KEY);
@@ -241,7 +242,8 @@ async function loadQuestions() {
 function renderQuizEditor() {
   const pane = document.getElementById('main-pane');
   const pub = _quiz.status === 'published';
-  const link = new URL('quiz.html?id=' + _quiz.id, location.href).href;
+  const base = location.protocol === 'file:' ? APP_BASE_URL : new URL('.', location.href).href;
+  const link = base + 'quiz.html?id=' + _quiz.id;
   pane.innerHTML = `
     <div class="card">
       <div class="toolbar">
@@ -256,7 +258,8 @@ function renderQuizEditor() {
         <button class="btn btn-sm" onclick="copyAiPrompt()">AI 생성 프롬프트 복사</button>
         <div style="flex:1"></div>
         <button class="btn btn-sm ${pub ? '' : 'btn-primary'}" onclick="togglePublish()">${pub ? '비공개로 전환' : '공개(학생 응시 가능)'}</button>
-        ${pub ? `<button class="btn btn-sm" onclick="copyLink('${link}')">학생 링크 복사</button>` : ''}
+        ${pub ? `<button class="btn btn-sm" onclick="copyLink('${link}')">학생 링크 복사</button>
+        <button class="btn btn-sm" onclick="showQr('${link}')">QR 코드</button>` : ''}
         <button class="btn btn-sm" onclick="showResults()">결과 보기</button>
       </div>
       <div id="q-list">${_questions.length ? '' : '<p class="muted">문항이 없습니다.</p>'}</div>
@@ -296,6 +299,26 @@ async function togglePublish() {
   toast(next === 'published' ? '공개되었습니다 — 학생 링크를 복사해 배포하세요' : '비공개로 전환');
 }
 function copyLink(link) { navigator.clipboard.writeText(link).then(() => toast('링크 복사됨')); }
+
+function showQr(link) {
+  const qr = qrcode(0, 'M');
+  qr.addData(link);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  openModal(`
+    <h3 style="text-align:center">${esc(_quiz.title)}</h3>
+    <p class="muted" style="text-align:center; margin-bottom:12px">카메라로 QR 코드를 찍으면 바로 퀴즈로 이동해요</p>
+    <div style="display:flex; justify-content:center">
+      <div style="width:min(70vw, 340px); background:#fff; padding:8px">${svg}</div>
+    </div>
+    <p class="muted" style="text-align:center; margin-top:12px; word-break:break-all; font-size:12px">${esc(link)}</p>
+    <div class="modal-actions" style="justify-content:center">
+      <button class="btn" onclick="copyLink('${link}')">링크 복사</button>
+      <button class="btn btn-primary" onclick="closeModal()">닫기</button>
+    </div>`);
+  const svgEl = document.querySelector('.modal svg');
+  if (svgEl) { svgEl.style.width = '100%'; svgEl.style.height = 'auto'; }
+}
 
 // ── 문항 CRUD ────────────────────────────────
 function questionModal(q) {
