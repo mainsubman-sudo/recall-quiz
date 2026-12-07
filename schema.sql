@@ -1,6 +1,6 @@
 -- recall-quiz 스키마
 create extension if not exists fuzzystrmatch;  -- 단답 오타 허용(levenshtein)
--- 교사 = authenticated (Supabase Auth), 학생 = anon (로그인 없음, STU_XXXX 코드)
+-- 교사 = authenticated (Supabase Auth), 학생 = anon (로그인 없음, 학생 번호 1~99)
 
 create table subjects (
   id uuid primary key default gen_random_uuid(),
@@ -96,6 +96,15 @@ create or replace view quiz_questions_public as
 grant select on quiz_questions_public to anon, authenticated;
 
 -- ── 채점 유틸 + 제출 RPC ─────────────────────────
+create or replace function norm_student_code(t text) returns text
+language sql immutable as $f$
+  select case
+    when regexp_replace(coalesce(t,''), '[^0-9]', '', 'g') ~ '^[0-9]{1,3}$'
+     and (regexp_replace(coalesce(t,''), '[^0-9]', '', 'g'))::int between 1 and 99
+    then (regexp_replace(coalesce(t,''), '[^0-9]', '', 'g'))::int::text
+  end;
+$f$;
+
 create or replace function norm_answer(t text) returns text
 language sql immutable as $f$
   select lower(regexp_replace(coalesce(t,''), '[[:space:][:punct:]·ㆍ…]+', '', 'g'));
@@ -168,8 +177,8 @@ begin
   if not found or v_quiz.status <> 'published' then
     raise exception 'quiz_not_available';
   end if;
-  p_student_code := upper(trim(p_student_code));
-  if p_student_code !~ '^STU_[0-9A-Z]{3,8}$' then
+  p_student_code := norm_student_code(p_student_code);
+  if p_student_code is null then
     raise exception 'invalid_student_code';
   end if;
 
@@ -239,7 +248,7 @@ language sql security definer set search_path = public as $f$
   with latest as (
     select distinct on (ans.question_id) ans.question_id, ans.is_correct, a.submitted_at
     from answers ans join attempts a on a.id = ans.attempt_id
-    where a.student_code = upper(trim(p_student_code))
+    where a.student_code = norm_student_code(p_student_code)
     order by ans.question_id, a.submitted_at desc
   ), pick as (
     select q.id, q.type, q.body,
@@ -272,10 +281,7 @@ $f$;
 -- 학생이 자기 지난 응시 기록(오답·해설 포함)을 다시 보는 RPC
 create or replace function get_my_attempts(p_quiz_id uuid, p_student_code text)
 returns jsonb
-language sql
-security definer
-set search_path = public
-as $$
+language sql security definer set search_path = public as $f$
   select coalesce(jsonb_agg(jsonb_build_object(
     'attempt_id', a.id, 'score', a.score, 'total', a.total,
     'submitted_at', a.submitted_at,
@@ -289,8 +295,8 @@ as $$
       where ans.attempt_id = a.id and not ans.is_review)
   ) order by a.submitted_at desc), '[]'::jsonb)
   from attempts a
-  where a.quiz_id = p_quiz_id and a.student_code = upper(p_student_code);
-$$;
+  where a.quiz_id = p_quiz_id and a.student_code = norm_student_code(p_student_code);
+$f$;
 
 grant execute on function submit_attempt(uuid, text, jsonb, jsonb) to anon, authenticated;
 grant execute on function get_my_attempts(uuid, text) to anon, authenticated;

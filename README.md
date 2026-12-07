@@ -9,7 +9,7 @@
   - 문항 편집(선택형/단답형), JSON 일괄 가져오기(AI 생성), AI 생성 프롬프트 복사
   - 공개/비공개 전환, 학생 링크 복사, 결과(학생별 점수·문항별 정답률), AI 분석용 내보내기
 - `quiz.html?id=<퀴즈ID>` — 학생용 응시 화면 (로그인 없음)
-  - STU_XXXX 코드 입력 → 응시 → 즉시 채점 → 오답·해설 확인, 재응시·지난 기록 보기
+  - 학생 번호(1~99) 입력 → 응시 → 즉시 채점 → 오답·해설 확인, 재응시·지난 기록 보기 ('3'·'03'·'3번' 모두 동일 정규화)
 - `config.js` — Supabase URL + anon 키 (공개돼도 되는 값)
 - `schema.sql` — DB 스키마 전체 (테이블·RLS·채점 RPC)
 
@@ -20,7 +20,7 @@
   - 학생(anon)은 `quiz_questions_public` 뷰로만 문항 접근 — **정답·해설 컬럼 자체가 없음**
   - 채점은 서버 RPC `submit_attempt`(security definer)에서 수행, 제출 후에야 정답·해설 반환
   - `attempts`/`answers`는 교사만 직접 조회 가능. 학생은 `get_my_attempts`로 자기 코드 기록만
-  - 서버에 실명 없음 — STU_XXXX 코드만 저장 (student-manager의 익명 ID 체계 재활용)
+  - 서버에 실명 없음 — 학생 번호만 저장 (학교·반 정보가 없어 번호만으로는 식별 불가. student-manager 출결·과제와 같은 키라 연동 용이)
 
 ## 실행/테스트
 로컬: `open admin.html` (파일 직접 열기 가능, 빌드 없음)

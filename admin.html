@@ -555,7 +555,7 @@ function renderResults() {
   // 학생별 최신 시도만
   const latest = {};
   [...attempts].reverse().forEach(a => latest[a.student_code] = a);
-  const rows = Object.values(latest).sort((a, b) => a.student_code.localeCompare(b.student_code));
+  const rows = Object.values(latest).sort((a, b) => Number(a.student_code) - Number(b.student_code));
   // 문항별 정답률 (최신 시도 기준)
   const latestIds = new Set(rows.map(a => a.id));
   const byQ = {};
@@ -572,9 +572,9 @@ function renderResults() {
       </div>
       <p class="muted" style="margin-bottom:10px">응시 ${attempts.length}회 · 학생 ${rows.length}명 (학생별 최신 시도 기준)</p>
       <table>
-        <tr><th>학생 코드</th><th>점수</th><th>제출 시각</th><th>재응시</th></tr>
+        <tr><th>번호</th><th>점수</th><th>제출 시각</th><th>재응시</th></tr>
         ${rows.map(a => `<tr>
-          <td>${esc(a.student_code)}</td>
+          <td>${esc(a.student_code)}번</td>
           <td class="${a.score === a.total ? 'ok' : (a.score / a.total < 0.6 ? 'bad' : '')}">${a.score}/${a.total}</td>
           <td>${new Date(a.submitted_at).toLocaleString('ko-KR')}</td>
           <td>${attempts.filter(x => x.student_code === a.student_code).length - 1}회</td>
@@ -603,7 +603,7 @@ function exportResultsForAi() {
   [...attempts].reverse().forEach(a => latest[a.student_code] = a);
   const lines = [`퀴즈: ${quiz.title}`, ''];
   _questions.forEach((q, i) => lines.push(`문항${i + 1} [${q.type}]: ${q.body} / 정답: ${q.type === 'choice' ? (q.choices || [])[Number(q.answer)] : q.answer}`));
-  lines.push('', '학생별 응답 (코드, 문항번호: 응답 → O/X):');
+  lines.push('', '학생별 응답 (번호, 문항번호: 응답 → O/X):');
   Object.values(latest).forEach(a => {
     const ans = answers.filter(x => x.attempt_id === a.id);
     const parts = _questions.map((q, i) => {
@@ -612,9 +612,9 @@ function exportResultsForAi() {
       const resp = q.type === 'choice' ? ((q.choices || [])[Number(an.response)] ?? an.response) : an.response;
       return `${i + 1}:"${resp}"${an.is_correct ? 'O' : 'X'}`;
     });
-    lines.push(`${a.student_code} (${a.score}/${a.total}) ${parts.join(', ')}`);
+    lines.push(`${a.student_code}번 (${a.score}/${a.total}) ${parts.join(', ')}`);
   });
-  lines.push('', '위 데이터를 바탕으로 각 학생이 어떤 개념을 놓치고 있는지, 학급 전체가 공통으로 헷갈리는 오개념은 무엇인지 분석해줘. 학생은 코드로만 지칭해줘.');
+  lines.push('', '위 데이터를 바탕으로 각 학생이 어떤 개념을 놓치고 있는지, 학급 전체가 공통으로 헷갈리는 오개념은 무엇인지 분석해줘. 학생은 번호로만 지칭해줘.');
   navigator.clipboard.writeText(lines.join('\n')).then(() => toast('복사됨 — Claude에 붙여넣어 분석하세요'));
 }
 
