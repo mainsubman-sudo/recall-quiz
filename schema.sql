@@ -1,4 +1,5 @@
--- recall-quiz 초기 스키마 (MVP: 수업 후 퀴즈)
+-- recall-quiz 스키마
+create extension if not exists fuzzystrmatch;  -- 단답 오타 허용(levenshtein)
 -- 교사 = authenticated (Supabase Auth), 학생 = anon (로그인 없음, STU_XXXX 코드)
 
 create table subjects (
@@ -34,9 +35,9 @@ create table questions (
   id uuid primary key default gen_random_uuid(),
   quiz_id uuid not null references quizzes(id) on delete cascade,
   sort int not null default 0,
-  type text not null default 'choice' check (type in ('choice','short')),
+  type text not null default 'choice' check (type in ('choice','short','multi')),
   body text not null,
-  choices jsonb,                      -- 선택형: ["보기1","보기2",...]
+  choices jsonb,                      -- 선택형: ["보기1",...] / 복수단답형: [["정답","허용표기"],...] (칸별 허용 묶음)
   answer text not null,               -- 선택형: 정답 인덱스 문자열("0"), 단답형: 정답 텍스트
   explanation text not null default ''
 );
@@ -85,27 +86,78 @@ create policy a_read on quizzes  for select to anon using (status = 'published')
 -- questions는 anon 정책 없음 — 정답 노출 방지. 아래 뷰/RPC로만 접근.
 
 -- 공개 퀴즈의 문항(정답·해설 제외) — 뷰 소유자 권한으로 RLS 우회 (의도된 security definer)
-create view quiz_questions_public as
-  select q.id, q.quiz_id, q.sort, q.type, q.body, q.choices
+create or replace view quiz_questions_public as
+  select q.id, q.quiz_id, q.sort, q.type, q.body,
+    case when q.type = 'multi' then null else q.choices end as choices,
+    case when q.type = 'multi' then jsonb_array_length(q.choices) end as blanks
   from questions q
   join quizzes z on z.id = q.quiz_id
   where z.status = 'published';
 grant select on quiz_questions_public to anon, authenticated;
 
--- ── 제출 + 서버 채점 RPC ─────────────────────────────
--- p_review_responses: 복습 재출제 문항 응답 {question_id: 응답}. 점수에 미포함, is_review로 기록.
+-- ── 채점 유틸 + 제출 RPC ─────────────────────────
+create or replace function norm_answer(t text) returns text
+language sql immutable as $f$
+  select lower(regexp_replace(coalesce(t,''), '[[:space:][:punct:]·ㆍ…]+', '', 'g'));
+$f$;
+
+create or replace function answer_matches(p_resp text, p_accept text[]) returns boolean
+language plpgsql immutable as $f$
+declare a text; r text := norm_answer(p_resp);
+begin
+  if r = '' then return false; end if;
+  foreach a in array p_accept loop
+    a := norm_answer(a);
+    if a = '' then continue; end if;
+    if r = a then return true; end if;
+    if char_length(a) >= 3 and abs(char_length(r) - char_length(a)) <= 1
+       and levenshtein(r, a) <= 1 then return true; end if;
+  end loop;
+  return false;
+end$f$;
+
+create or replace function grade_multi(p_choices jsonb, p_resp jsonb) returns jsonb
+language plpgsql immutable as $f$
+declare
+  n int := coalesce(jsonb_array_length(p_choices), 0);
+  inputs text[] := '{}';
+  used boolean[];
+  detail jsonb := '[]'::jsonb;
+  variants text[];
+  matched_idx int;
+  all_ok boolean := true;
+begin
+  if p_resp is not null and jsonb_typeof(p_resp) = 'array' then
+    select coalesce(array_agg(x), '{}') into inputs from jsonb_array_elements_text(p_resp) t(x);
+  end if;
+  used := array_fill(false, array[greatest(coalesce(array_length(inputs,1),0),1)]);
+  for gi in 0..n-1 loop
+    select coalesce(array_agg(x), '{}') into variants from jsonb_array_elements_text(p_choices -> gi) t(x);
+    matched_idx := null;
+    if array_length(inputs,1) is not null then
+      for i in 1..array_length(inputs,1) loop
+        if not used[i] and answer_matches(inputs[i], variants) then matched_idx := i; exit; end if;
+      end loop;
+    end if;
+    if matched_idx is not null then used[matched_idx] := true; else all_ok := false; end if;
+    detail := detail || jsonb_build_object('answer', variants[1],
+      'matched', matched_idx is not null,
+      'input', case when matched_idx is not null then inputs[matched_idx] end);
+  end loop;
+  return jsonb_build_object('correct', all_ok and n > 0, 'detail', detail);
+end$f$;
+
 create or replace function submit_attempt(p_quiz_id uuid, p_student_code text, p_responses jsonb, p_review_responses jsonb default '{}'::jsonb)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
+language plpgsql security definer set search_path = public as $f$
 declare
   v_quiz quizzes%rowtype;
   v_q record;
   v_key text;
   v_resp text;
   v_correct boolean;
+  v_detail jsonb;
+  v_multi jsonb;
   v_score int := 0;
   v_total int := 0;
   v_attempt_id uuid;
@@ -127,11 +179,17 @@ begin
 
   for v_q in select * from questions where quiz_id = p_quiz_id order by sort loop
     v_total := v_total + 1;
-    v_resp := coalesce(p_responses ->> v_q.id::text, '');
-    if v_q.type = 'short' then
-      v_correct := lower(regexp_replace(v_resp, '\s', '', 'g'))
-                 = lower(regexp_replace(v_q.answer, '\s', '', 'g'));
+    v_detail := null;
+    if v_q.type = 'multi' then
+      v_multi := grade_multi(v_q.choices, p_responses -> v_q.id::text);
+      v_correct := (v_multi ->> 'correct')::boolean;
+      v_detail := v_multi -> 'detail';
+      v_resp := coalesce((p_responses -> v_q.id::text)::text, '');
+    elsif v_q.type = 'short' then
+      v_resp := coalesce(p_responses ->> v_q.id::text, '');
+      v_correct := answer_matches(v_resp, string_to_array(v_q.answer, '/'));
     else
+      v_resp := coalesce(p_responses ->> v_q.id::text, '');
       v_correct := v_resp = v_q.answer;
     end if;
     if v_correct then v_score := v_score + 1; end if;
@@ -141,18 +199,23 @@ begin
 
     v_results := v_results || jsonb_build_object(
       'question_id', v_q.id, 'correct', v_correct, 'response', v_resp,
-      'answer', v_q.answer, 'explanation', v_q.explanation);
+      'answer', v_q.answer, 'explanation', v_q.explanation, 'detail', v_detail);
   end loop;
 
-  -- 복습 문항 채점 (다른 퀴즈 소속 문항, 점수 미합산)
   for v_key in select jsonb_object_keys(p_review_responses) loop
     select * into v_q from questions where id = v_key::uuid and quiz_id <> p_quiz_id;
     if not found then continue; end if;
-    v_resp := coalesce(p_review_responses ->> v_key, '');
-    if v_q.type = 'short' then
-      v_correct := lower(regexp_replace(v_resp, '\s', '', 'g'))
-                 = lower(regexp_replace(v_q.answer, '\s', '', 'g'));
+    v_detail := null;
+    if v_q.type = 'multi' then
+      v_multi := grade_multi(v_q.choices, p_review_responses -> v_key);
+      v_correct := (v_multi ->> 'correct')::boolean;
+      v_detail := v_multi -> 'detail';
+      v_resp := coalesce((p_review_responses -> v_key)::text, '');
+    elsif v_q.type = 'short' then
+      v_resp := coalesce(p_review_responses ->> v_key, '');
+      v_correct := answer_matches(v_resp, string_to_array(v_q.answer, '/'));
     else
+      v_resp := coalesce(p_review_responses ->> v_key, '');
       v_correct := v_resp = v_q.answer;
     end if;
 
@@ -161,31 +224,28 @@ begin
 
     v_review := v_review || jsonb_build_object(
       'question_id', v_q.id, 'correct', v_correct, 'response', v_resp,
-      'answer', v_q.answer, 'explanation', v_q.explanation);
+      'answer', v_q.answer, 'explanation', v_q.explanation, 'detail', v_detail);
   end loop;
 
   update attempts set score = v_score, total = v_total where id = v_attempt_id;
 
   return jsonb_build_object('attempt_id', v_attempt_id, 'score', v_score,
     'total', v_total, 'results', v_results, 'review_results', v_review);
-end$$;
+end$f$;
 
--- 복습 재출제 문항 선정: 같은 과목에서 "마지막 응답이 오답"인 문항 중 최근 2개 (현재 퀴즈 제외)
 create or replace function get_review_questions(p_quiz_id uuid, p_student_code text)
 returns jsonb
-language sql
-security definer
-set search_path = public
-as $$
+language sql security definer set search_path = public as $f$
   with latest as (
-    select distinct on (ans.question_id)
-      ans.question_id, ans.is_correct, a.submitted_at
-    from answers ans
-    join attempts a on a.id = ans.attempt_id
+    select distinct on (ans.question_id) ans.question_id, ans.is_correct, a.submitted_at
+    from answers ans join attempts a on a.id = ans.attempt_id
     where a.student_code = upper(trim(p_student_code))
     order by ans.question_id, a.submitted_at desc
   ), pick as (
-    select q.id, q.type, q.body, q.choices, l.name as lesson_name, latest.submitted_at
+    select q.id, q.type, q.body,
+      case when q.type = 'multi' then null else q.choices end as choices,
+      case when q.type = 'multi' then jsonb_array_length(q.choices) end as blanks,
+      l.name as lesson_name, latest.submitted_at
     from latest
     join questions q on q.id = latest.question_id
     join quizzes z on z.id = q.quiz_id
@@ -202,10 +262,12 @@ as $$
     limit 2
   )
   select coalesce(jsonb_agg(jsonb_build_object(
-    'id', id, 'type', type, 'body', body, 'choices', choices,
+    'id', id, 'type', type, 'body', body, 'choices', choices, 'blanks', blanks,
     'lesson_name', lesson_name) order by submitted_at desc), '[]'::jsonb)
   from pick;
-$$;
+$f$;
+
+
 
 -- 학생이 자기 지난 응시 기록(오답·해설 포함)을 다시 보는 RPC
 create or replace function get_my_attempts(p_quiz_id uuid, p_student_code text)

@@ -38,6 +38,15 @@
   .result-q.bad .tag { color:var(--bad); }
   .result-q .expl { font-size:14px; color:#374151; margin-top:6px; padding-top:6px; border-top:1px dashed rgba(0,0,0,.12); }
 
+  /* 복수 단답형 입력칸 */
+  .multi-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .multi-cell { display:flex; align-items:center; gap:7px; border:1.5px solid var(--line); border-radius:10px; padding:8px 11px; background:#fff; }
+  .multi-cell .no { color:var(--sub); font-size:13px; flex-shrink:0; }
+  .multi-cell input { border:none; outline:none; width:100%; font-size:15px; font-family:inherit; padding:2px 0; }
+  .detail-row { display:flex; gap:7px; align-items:baseline; font-size:14px; margin-top:4px; }
+  .detail-row .mark { font-weight:700; flex-shrink:0; }
+  .detail-row .mark.o { color:var(--ok); } .detail-row .mark.x { color:var(--bad); }
+
   .score-big { font-size:38px; font-weight:700; text-align:center; margin:8px 0 2px; }
   .score-sub { text-align:center; color:var(--sub); font-size:14px; margin-bottom:8px; }
   .center { text-align:center; }
@@ -122,16 +131,28 @@ function renderPast() {
 
 function questionCard(q, i, isReview) {
   const store = isReview ? '_reviewResponses' : '_responses';
+  let inputHtml;
+  if (q.type === 'choice') {
+    inputHtml = (q.choices || []).map((c, ci) => `
+      <div class="choice" onclick="pick('${q.id}', ${ci}, this, ${isReview})">
+        <span class="num">${ci + 1}</span><span>${esc(c)}</span>
+      </div>`).join('');
+  } else if (q.type === 'multi') {
+    const n = q.blanks || 2;
+    (isReview ? _reviewResponses : _responses)[q.id] = Array(n).fill('');
+    inputHtml = `<div class="multi-grid">` + Array.from({ length: n }, (_, bi) => `
+      <div class="multi-cell"><span class="no">${bi + 1}</span>
+        <input type="text" oninput="${store}['${q.id}'][${bi}]=this.value">
+      </div>`).join('') + `</div>
+      <p class="muted" style="margin-top:7px">한 칸에 하나씩, 순서는 상관없어요.</p>`;
+  } else {
+    inputHtml = `<input type="text" placeholder="답을 입력하세요" oninput="${store}['${q.id}']=this.value">`;
+  }
   return `
     <div class="card q" data-qid="${q.id}">
       ${isReview ? `<p class="muted" style="margin-bottom:8px">🔁 "${esc(q.lesson_name || '지난 차시')}"에서 틀렸던 문제</p>` : ''}
       <div class="q-body"><span class="q-no">${i + 1}.</span>${esc(q.body)}</div>
-      ${q.type === 'choice'
-        ? (q.choices || []).map((c, ci) => `
-            <div class="choice" onclick="pick('${q.id}', ${ci}, this, ${isReview})">
-              <span class="num">${ci + 1}</span><span>${esc(c)}</span>
-            </div>`).join('')
-        : `<input type="text" placeholder="답을 입력하세요" oninput="${store}['${q.id}']=this.value">`}
+      ${inputHtml}
     </div>`;
 }
 
@@ -160,9 +181,14 @@ function pick(qid, ci, el, isReview) {
   el.classList.add('sel');
 }
 
+function isAnswered(q, store) {
+  const v = store[q.id];
+  if (q.type === 'multi') return Array.isArray(v) && v.some(x => (x || '').trim());
+  return !!(v ?? '').toString().trim();
+}
 async function submit() {
-  const unanswered = _questions.filter(q => !(_responses[q.id] ?? '').toString().trim()).length
-    + _reviewQs.filter(q => !(_reviewResponses[q.id] ?? '').toString().trim()).length;
+  const unanswered = _questions.filter(q => !isAnswered(q, _responses)).length
+    + _reviewQs.filter(q => !isAnswered(q, _reviewResponses)).length;
   if (unanswered && !confirm(`아직 안 푼 문제가 ${unanswered}개 있어요. 그래도 제출할까요?`)) return;
   const btn = document.getElementById('submit-btn');
   btn.disabled = true; btn.textContent = '채점 중…';
@@ -174,20 +200,36 @@ async function submit() {
 }
 
 function choiceText(q, v) {
-  if (q.type !== 'choice') return v;
+  if (q.type === 'multi') {
+    try { const arr = JSON.parse(v); if (Array.isArray(arr)) return arr.filter(x => (x || '').trim()).join(', ') || '(무응답)'; } catch (e) {}
+    return v || '(무응답)';
+  }
+  if (q.type !== 'choice') return v === '' ? '(무응답)' : v;
   const c = (q.choices || [])[Number(v)];
   return c === undefined ? (v === '' ? '(무응답)' : v) : c;
 }
 
 function resultCard(res, i, q) {
+  let answerHtml;
+  if (res.detail && Array.isArray(res.detail)) {
+    // 복수 단답형: 칸(정답)별 O/X
+    answerHtml = res.detail.map(d => `
+      <div class="detail-row">
+        <span class="mark ${d.matched ? 'o' : 'x'}">${d.matched ? '○' : '✕'}</span>
+        <span><b>${esc(d.answer)}</b>${d.matched && d.input && d.input.trim() !== d.answer ? ` <span class="muted">(내가 쓴 답: ${esc(d.input)})</span>` : ''}${d.matched ? '' : ' <span class="muted">— 빠뜨렸거나 다르게 썼어요</span>'}</span>
+      </div>`).join('');
+  } else {
+    answerHtml = `
+      <div style="font-size:14px">
+        내 답: <b>${esc(choiceText(q, res.response))}</b>
+        ${res.correct ? '' : ` → 정답: <b>${esc(choiceText(q, res.answer))}</b>`}
+      </div>`;
+  }
   return `
     <div class="result-q ${res.correct ? 'ok' : 'bad'}">
       <span class="tag">${res.correct ? '○ 정답' : '✕ 오답'}</span>
       <div class="q-body" style="margin:6px 0"><span class="q-no">${i + 1}.</span>${esc(q.body || '')}</div>
-      <div style="font-size:14px">
-        내 답: <b>${esc(choiceText(q, res.response))}</b>
-        ${res.correct ? '' : ` → 정답: <b>${esc(choiceText(q, res.answer))}</b>`}
-      </div>
+      ${answerHtml}
       ${res.explanation ? `<div class="expl">💡 ${esc(res.explanation)}</div>` : ''}
     </div>`;
 }
