@@ -113,6 +113,20 @@ const sb = supabase.createClient(SUPA_URL, SUPA_ANON_KEY);
 let _user = null;
 let _subjects = [], _units = [], _lessons = [];
 let _subjIdx = 0, _unitId = null;
+const UI_KEY = 'rq_admin_ui_v1';   // 새로고침 시 과목·단원 선택 유지
+
+function saveUi() {
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ subj: curSubject()?.id, unit: _unitId })); } catch (e) {}
+}
+function restoreUi() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+    const si = _subjects.findIndex(x => x.id === saved.subj);
+    if (si >= 0) _subjIdx = si;
+    const su = curUnits();
+    _unitId = su.find(x => x.id === saved.unit) ? saved.unit : (su[0]?.id || null);
+  } catch (e) {}
+}
 let _quiz = null, _questions = [];   // 열려 있는 퀴즈 편집 화면
 let _results = null;                 // 열려 있는 결과 화면 {attempts, answers}
 
@@ -144,6 +158,7 @@ function curLessons() { return _unitId ? _lessons.filter(l => l.unit_id === _uni
 function render() {
   const app = document.getElementById('app');
   if (!_user) { renderLogin(app); return; }
+  saveUi();
   app.innerHTML = `
     <header>
       <h1>📚 인출 퀴즈 관리</h1>
@@ -690,13 +705,13 @@ async function login() {
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
   if (error) { toast('로그인 실패: ' + error.message); return; }
   _user = data.user;
-  await loadTree(); render();
+  await loadTree(); restoreUi(); render();
 }
 async function logout() { await sb.auth.signOut(); _user = null; render(); }
 
 (async function init() {
   const { data } = await sb.auth.getSession();
-  if (data.session) { _user = data.session.user; await loadTree(); }
+  if (data.session) { _user = data.session.user; await loadTree(); restoreUi(); }
   render();
 })();
 </script>
