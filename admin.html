@@ -214,6 +214,7 @@ function renderLessonList() {
     <div class="card">
       <div class="toolbar">
         <h2 style="margin:0; flex:1">차시 목록 ${curSubject() ? '— ' + esc(curSubject().name) : ''}</h2>
+        <button class="btn btn-sm" onclick="openD1()">📝 단원 D-1 퀴즈</button>
         <button class="btn btn-sm" onclick="addLesson()">＋ 차시 추가</button>
       </div>
       <div id="lesson-list">
@@ -277,10 +278,12 @@ function renderQuizEditor() {
       <div class="toolbar">
         <button class="btn btn-sm" onclick="closeQuiz()">← 차시 목록</button>
         <h2 style="margin:0; flex:1">${esc(_quiz.title)}</h2>
+        ${_quiz.kind === 'd1' ? '<span class="pill" style="background:var(--pri-soft); color:var(--pri)">D-1 혼합</span>' : ''}
         <span class="pill ${pub ? 'published' : 'draft'}">${pub ? '공개됨' : '초안'}</span>
       </div>
       <div class="toolbar">
         <button class="btn btn-sm btn-primary" onclick="addQuestion()">＋ 문항</button>
+        ${_quiz.kind === 'd1' ? '<button class="btn btn-sm" onclick="gatherUnitQuestions()">단원 문항 모아오기</button>' : ''}
         <button class="btn btn-sm" onclick="quickInput()">빠른 입력 (텍스트)</button>
         <button class="btn btn-sm" onclick="importJson()">JSON 가져오기 (AI 생성)</button>
         <button class="btn btn-sm" onclick="copyAiPrompt()">AI 생성 프롬프트 복사</button>
@@ -319,6 +322,47 @@ function renderQuizEditor() {
   });
 }
 function closeQuiz() { _quiz = null; _results = null; render(); }
+
+// ── 단원 D-1 혼합 퀴즈 (단원평가 전날 — 전 차시 교차 인출) ──
+async function openD1() {
+  const lessons = curLessons();
+  if (!lessons.length) { toast('차시가 없는 단원입니다'); return; }
+  const ids = lessons.map(l => l.id);
+  let { data: qs } = await sb.from('quizzes').select('*').in('lesson_id', ids).eq('kind', 'd1');
+  let quiz = qs?.[0];
+  if (!quiz) {
+    const unit = curUnits().find(u => u.id === _unitId);
+    const ins = await sb.from('quizzes').insert({
+      lesson_id: lessons[lessons.length - 1].id, kind: 'd1',
+      title: `${unit.name} — 단원 정리(D-1) 퀴즈`,
+    }).select().single();
+    if (ins.error) { toast(ins.error.message); return; }
+    quiz = ins.data;
+    toast('단원 D-1 퀴즈를 만들었습니다 — 문항을 채워 주세요');
+  }
+  _quiz = quiz; _results = null;
+  await loadQuestions();
+  render();
+}
+
+// 단원의 수업 후 퀴즈 문항을 D-1 퀴즈로 복사 (섞어서, 이미 있는 문항은 제외)
+async function gatherUnitQuestions() {
+  const ids = curLessons().map(l => l.id);
+  const { data: postQs } = await sb.from('quizzes').select('id').in('lesson_id', ids).eq('kind', 'post');
+  if (!postQs?.length) { toast('이 단원에 수업 후 퀴즈가 없습니다'); return; }
+  const { data: qs } = await sb.from('questions').select('*').in('quiz_id', postQs.map(q => q.id));
+  const existing = new Set(_questions.map(x => x.body));
+  const fresh = (qs || []).filter(x => !existing.has(x.body));
+  if (!fresh.length) { toast('가져올 새 문항이 없습니다 (이미 모두 포함됨)'); return; }
+  fresh.sort(() => Math.random() - 0.5);   // 차시 순서를 섞어 교차 배치
+  let sort = _questions.length ? Math.max(..._questions.map(x => x.sort)) + 1 : 0;
+  const rows = fresh.map(x => ({ quiz_id: _quiz.id, sort: sort++, type: x.type,
+    body: x.body, choices: x.choices, answer: x.answer, explanation: x.explanation }));
+  const { error } = await sb.from('questions').insert(rows);
+  if (error) { toast(error.message); return; }
+  await loadQuestions(); render();
+  toast(`${rows.length}개 문항을 단원에서 모아왔습니다 (순서 섞음)`);
+}
 
 async function togglePublish() {
   const next = _quiz.status === 'published' ? 'draft' : 'published';
@@ -599,6 +643,31 @@ function copyAiPrompt() {
   const lesson = _lessons.find(l => l.id === _quiz.lesson_id);
   const subject = curSubject()?.name || '';
   const unit = _units.find(u => u.id === lesson?.unit_id)?.name || '';
+  if (_quiz.kind === 'd1') {
+    const lessonNames = curLessons().map(l => '- ' + l.name).join('\n');
+    const p = `초등학교 6학년 ${subject} 과목, "${unit}" 단원의 단원평가 하루 전날 푸는 "단원 정리 혼합 퀴즈"를 만들어줘.
+
+이 단원의 차시들:
+${lessonNames}
+
+조건:
+- 총 8~10문항. 특정 차시에 몰리지 않게 단원 전체에서 고르게, 그리고 **차시 순서를 섞어서** 출제 (교차 연습 — 학생이 매 문제마다 어떤 지식을 꺼낼지 스스로 판단하게)
+- 단답형 위주 (단답 4~5 + 복수 단답 1~2 + 선택 2~3)
+- 두 차시 이상의 개념을 연결하거나 구분해야 풀리는 문항을 1~2개 포함
+- 각 문항에 1~2문장의 해설
+- 아래 JSON 배열 형식으로만 출력:
+
+[
+  {"type":"short","body":"문제","answer":"정답/허용표기","explanation":"해설"},
+  {"type":"multi","body":"~을 모두 쓰세요.","answers":[["답1"],["답2","허용표기"]],"explanation":"해설"},
+  {"type":"choice","body":"문제","choices":["보기1","보기2","보기3","보기4"],"answer":0,"explanation":"해설"}
+]
+
+단원 핵심 내용:
+(여기에 단원에서 다룬 핵심 내용을 붙여넣어 주세요)`;
+    navigator.clipboard.writeText(p).then(() => toast('D-1 혼합 퀴즈 프롬프트 복사됨'));
+    return;
+  }
   const prompt = `초등학교 6학년 ${subject} 과목, "${unit}" 단원의 "${lesson?.name || ''}" 차시 수업 직후에 풀 인출 연습 퀴즈를 만들어줘.
 
 조건:
@@ -732,6 +801,16 @@ function renderResults() {
         </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 제출이 없습니다</td></tr>'}
       </table>
     </div>
+    ${(() => {
+      const refl = {};
+      attempts.forEach(a => { if (a.reflection && !refl[a.student_code]) refl[a.student_code] = a.reflection; });
+      const rr = Object.entries(refl).sort((x, y) => Number(x[0]) - Number(y[0]));
+      return rr.length ? `
+        <div class="card">
+          <h2>✍️ 학생 한 줄 반추 (${rr.length}명)</h2>
+          ${rr.map(([n, t]) => `<div style="padding:7px 4px; border-bottom:1px solid var(--line); font-size:14px"><b>${esc(n)}번</b> · ${esc(t)}</div>`).join('')}
+        </div>` : '';
+    })()}
     <div class="card">
       <h2>문항별 정답률</h2>
       <table>
@@ -765,7 +844,14 @@ function exportResultsForAi() {
     });
     lines.push(`${a.student_code}번 (${a.score}/${a.total}) ${parts.join(', ')}`);
   });
-  lines.push('', '위 데이터를 바탕으로 각 학생이 어떤 개념을 놓치고 있는지, 학급 전체가 공통으로 헷갈리는 오개념은 무엇인지 분석해줘. 학생은 번호로만 지칭해줘.');
+  const refl = {};
+  attempts.forEach(a => { if (a.reflection && !refl[a.student_code]) refl[a.student_code] = a.reflection; });
+  const rr = Object.entries(refl).sort((x, y) => Number(x[0]) - Number(y[0]));
+  if (rr.length) {
+    lines.push('', '학생이 직접 쓴 한 줄 반추 (오늘 배운 것/헷갈린 것):');
+    rr.forEach(([n, t]) => lines.push(`${n}번: ${t}`));
+  }
+  lines.push('', '위 데이터를 바탕으로 각 학생이 어떤 개념을 놓치고 있는지, 학급 전체가 공통으로 헷갈리는 오개념은 무엇인지 분석해줘. 반추 내용이 있으면 반드시 함께 참고해줘. 학생은 번호로만 지칭해줘.');
   navigator.clipboard.writeText(lines.join('\n')).then(() => toast('복사됨 — Claude에 붙여넣어 분석하세요'));
 }
 

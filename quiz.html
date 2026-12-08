@@ -274,10 +274,28 @@ function renderResult(r) {
         <p class="muted" style="margin-top:4px">${reviewOk === review.length ? '지난 오답을 모두 극복했어요! 👏' : '아직 헷갈리는 문제는 다음에 또 나와요.'}</p>
       </div>
       ${review.map((res, i) => resultCard(res, r.results.length + i, _reviewQs.find(x => x.id === res.question_id) || {})).join('')}` : ''}
+    ${r.attempt_id ? `
+      <div class="card" id="refl-card">
+        <p style="font-weight:500; margin-bottom:4px">✍️ 오늘 배운 것 중 가장 중요한 한 가지를 내 말로 써 보세요</p>
+        <p class="muted" style="margin-bottom:10px">헷갈렸던 부분을 써도 좋아요. 선생님만 볼 수 있어요. (안 써도 돼요)</p>
+        <textarea id="refl-input" maxlength="300" style="width:100%; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:15px; font-family:inherit; min-height:64px; resize:vertical"></textarea>
+        <div class="center" style="margin-top:10px">
+          <button class="btn" onclick="saveReflection('${r.attempt_id}')">남기기</button>
+        </div>
+      </div>` : ''}
     <div class="center" style="display:flex; gap:10px; justify-content:center">
       <button class="btn btn-primary" onclick="renderQuiz()">다시 풀기</button>
     </div>`;
   window.scrollTo(0, 0);
+}
+
+async function saveReflection(attemptId) {
+  const text = document.getElementById('refl-input').value.trim();
+  if (!text) return;
+  const { error } = await sb.rpc('save_reflection', { p_attempt_id: attemptId, p_text: text });
+  const card = document.getElementById('refl-card');
+  if (error) { alert('저장에 실패했어요. 다시 시도해 주세요.'); return; }
+  if (card) card.innerHTML = '<p style="text-align:center; font-weight:500">✍️ 남겨 줘서 고마워요! 선생님이 꼭 읽을게요. 😊</p>';
 }
 
 function renderReview() {

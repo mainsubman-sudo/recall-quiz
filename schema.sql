@@ -48,6 +48,7 @@ create table attempts (
   student_code text not null,
   score int,
   total int,
+  reflection text,                            -- 제출 후 학생 한 줄 반추 (선택)
   submitted_at timestamptz not null default now()
 );
 
@@ -315,3 +316,10 @@ $f$;
 grant execute on function submit_attempt(uuid, text, jsonb, jsonb) to anon, authenticated;
 grant execute on function get_my_attempts(uuid, text) to anon, authenticated;
 grant execute on function get_review_questions(uuid, text) to anon, authenticated;
+
+-- 제출 직후 학생 반추 저장 (attempt_id는 제출 응답으로만 알 수 있음)
+create or replace function save_reflection(p_attempt_id uuid, p_text text)
+returns void language sql security definer set search_path = public as $f$
+  update attempts set reflection = left(coalesce(p_text, ''), 500) where id = p_attempt_id;
+$f$;
+grant execute on function save_reflection(uuid, text) to anon, authenticated;
