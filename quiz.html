@@ -86,7 +86,9 @@ async function init() {
   ]);
   if (!quiz) { app.innerHTML = '<div class="card"><p>지금은 풀 수 없는 퀴즈입니다. (아직 공개 전이거나 마감되었어요)</p></div>'; return; }
   _quiz = quiz; _questions = qs || [];
-  renderEntry();
+  // 번호가 기기에 저장돼 있으면 입력 화면 생략 — 새로고침해도 기록 화면으로 바로 복귀
+  if (_code) await startWithCode(_code);
+  else renderEntry();
 }
 
 function renderEntry() {
@@ -109,6 +111,11 @@ function renderEntry() {
 async function enter() {
   const code = normCode(document.getElementById('code-input').value);
   if (!code) { alert('번호를 다시 확인해 주세요. 1~99 사이의 숫자예요. (예: 3)'); return; }
+  await startWithCode(code);
+}
+
+// 번호 확정 후 진입 — 새로고침 복귀(init)와 직접 입력(enter) 공용
+async function startWithCode(code) {
   _code = code; localStorage.setItem(LS_CODE, code);
   // 이전 응시 기록 + 복습 재출제 문항(같은 과목 지난 오답)을 함께 로드
   const [{ data: past }, { data: review }] = await Promise.all([
@@ -121,12 +128,22 @@ async function enter() {
   else renderQuiz();
 }
 
+// 공용 기기 대비: 번호 바꾸고 처음 화면으로
+function changeCode() {
+  _code = '';
+  localStorage.removeItem(LS_CODE);
+  renderEntry();
+}
+function whoBar() {
+  return `${esc(_code)}번 <button onclick="changeCode()" style="border:none; background:none; color:#9ca3af; font-size:12px; cursor:pointer; text-decoration:underline; padding:0">번호 바꾸기</button>`;
+}
+
 function renderPast() {
   const latest = _past[0];
   app.innerHTML = `
     <div class="card">
       <h1>${esc(_quiz.title)}</h1>
-      <p class="muted">${esc(_code)}번 · 이전에 ${past.length}번 풀었어요</p>
+      <p class="muted">${whoBar()} · 이전에 ${_past.length}번 풀었어요</p>
       <div class="score-big">${latest.score} / ${latest.total}</div>
       <p class="score-sub">가장 최근 점수 (${new Date(latest.submitted_at).toLocaleString('ko-KR')})</p>
       <div class="center" style="display:flex; gap:10px; justify-content:center">
@@ -168,7 +185,7 @@ function renderQuiz() {
   app.innerHTML = `
     <div class="card">
       <h1>${esc(_quiz.title)}</h1>
-      <p class="muted">${esc(_code)}번 · 배운 내용을 떠올리며 풀어보세요. 틀려도 괜찮아요!</p>
+      <p class="muted">${whoBar()} · 배운 내용을 떠올리며 풀어보세요. 틀려도 괜찮아요!</p>
     </div>
     ${_questions.map((q, i) => questionCard(q, i, false)).join('')}
     ${_reviewQs.length ? `
