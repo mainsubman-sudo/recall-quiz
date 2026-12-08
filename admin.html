@@ -68,6 +68,19 @@
   th { color:var(--sub); font-weight:500; font-size:12.5px; }
   td.ok { color:var(--ok); } td.bad { color:var(--bad); }
 
+  /* 문항 편집 모달 — 유형 탭·행 편집 */
+  .qm-tabs { display:flex; gap:6px; margin-bottom:14px; }
+  .qm-tab { flex:1; border:1.5px solid var(--line); background:#fff; border-radius:9px; padding:9px 4px; font-size:13.5px; cursor:pointer; color:var(--sub); }
+  .qm-tab.active { border-color:var(--pri); background:var(--pri-soft); color:var(--pri); font-weight:700; }
+  .qm-row { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
+  .qm-row .no { color:var(--sub); font-size:13px; width:18px; text-align:center; flex-shrink:0; }
+  .qm-row input[type=text] { flex:1; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .qm-row input[type=radio] { width:17px; height:17px; accent-color:var(--pri); flex-shrink:0; cursor:pointer; }
+  .qm-row .rm { border:none; background:none; color:var(--sub); font-size:16px; cursor:pointer; padding:2px 6px; flex-shrink:0; }
+  .qm-row .rm:hover { color:var(--bad); }
+  .qm-add { border:1px dashed var(--line); background:none; border-radius:8px; padding:7px; width:100%; color:var(--sub); font-size:13px; cursor:pointer; margin-bottom:6px; }
+  .qm-add:hover { border-color:var(--pri); color:var(--pri); }
+
   /* 모달 */
   .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; z-index:50; }
   .modal { background:#fff; border-radius:14px; padding:22px; width:min(560px, 92vw); max-height:88vh; overflow-y:auto; }
@@ -291,7 +304,9 @@ function renderQuizEditor() {
     div.innerHTML = `
       <div class="q-head">
         <span class="q-no">${i + 1}.</span>
-        <span class="q-body">${esc(q.body)}</span>
+        <span class="q-body" style="white-space:pre-line">${esc(q.body)}</span>
+        <button class="btn btn-sm" ${i === 0 ? 'disabled style="opacity:.3"' : ''} onclick="moveQuestion('${q.id}', -1)">↑</button>
+        <button class="btn btn-sm" ${i === _questions.length - 1 ? 'disabled style="opacity:.3"' : ''} onclick="moveQuestion('${q.id}', 1)">↓</button>
         <button class="btn btn-sm" onclick="editQuestion('${q.id}')">수정</button>
         <button class="btn btn-sm btn-danger" onclick="delQuestion('${q.id}')">삭제</button>
       </div>
@@ -336,67 +351,106 @@ function showQr(link) {
 }
 
 // ── 문항 CRUD ────────────────────────────────
+let _qmType = 'short';
+
 function questionModal(q) {
   const isEdit = !!q;
   q = q || { type: 'short', body: '', choices: null, answer: '', explanation: '' };
-  const multiText = q.type === 'multi' ? (q.choices || []).map(g => g.join('/')).join('\n') : '';
-  const choiceText = q.type === 'choice' ? (q.choices || []).join('\n') : '';
   openModal(`
     <h3>${isEdit ? '문항 수정' : '문항 추가'}</h3>
-    <div class="field"><label>유형</label>
-      <select id="qm-type" onchange="qmToggle()">
-        <option value="short" ${q.type === 'short' ? 'selected' : ''}>단답형</option>
-        <option value="multi" ${q.type === 'multi' ? 'selected' : ''}>복수 단답형 (여러 답 모두 쓰기)</option>
-        <option value="choice" ${q.type === 'choice' ? 'selected' : ''}>선택형</option>
-      </select></div>
-    <div class="field"><label>문제</label><textarea id="qm-body">${esc(q.body)}</textarea></div>
-    <div id="qm-choice-area">
-      <div class="field"><label>보기 (한 줄에 하나)</label><textarea id="qm-choices">${esc(choiceText)}</textarea></div>
+    <div class="qm-tabs">
+      <button type="button" class="qm-tab" data-t="short" onclick="qmSetType('short')">단답형</button>
+      <button type="button" class="qm-tab" data-t="multi" onclick="qmSetType('multi')">복수 단답형</button>
+      <button type="button" class="qm-tab" data-t="choice" onclick="qmSetType('choice')">선택형</button>
     </div>
-    <div id="qm-multi-area">
-      <div class="field"><label>정답 칸 (한 줄에 한 칸 · 같은 칸 허용 표기는 /로 구분 · 학생 답은 순서 무관)</label>
-      <textarea id="qm-multi" placeholder="누가&#10;언제&#10;어디에서/어디서">${esc(multiText)}</textarea></div>
-    </div>
-    <div class="field" id="qm-answer-field"><label id="qm-answer-label"></label>
-      <input id="qm-answer" value="${esc(q.type === 'choice' ? String(Number(q.answer) + 1) : (q.type === 'multi' ? '' : q.answer))}"></div>
-    <div class="field"><label>해설 (선택)</label><textarea id="qm-expl" style="min-height:56px">${esc(q.explanation)}</textarea></div>
+    <div class="field"><label>문제 (줄바꿈 그대로 표시됩니다)</label><textarea id="qm-body">${esc(q.body)}</textarea></div>
+    <div id="qm-answer-area"></div>
+    <div class="field"><label>해설 (선택)</label><textarea id="qm-expl" style="min-height:52px">${esc(q.explanation)}</textarea></div>
     <div class="modal-actions">
       <button class="btn" onclick="closeModal()">취소</button>
       <button class="btn btn-primary" onclick="saveQuestion(${isEdit ? `'${q.id}'` : 'null'})">저장</button>
     </div>`);
-  qmToggle();
+  qmSetType(q.type, q);
 }
-function qmToggle() {
-  const t = document.getElementById('qm-type').value;
-  document.getElementById('qm-choice-area').style.display = t === 'choice' ? '' : 'none';
-  document.getElementById('qm-multi-area').style.display = t === 'multi' ? '' : 'none';
-  document.getElementById('qm-answer-field').style.display = t === 'multi' ? 'none' : '';
-  document.getElementById('qm-answer-label').textContent =
-    t === 'choice' ? '정답 보기 번호 (1~)' : '정답 (복수 허용 표기는 /로 구분, 띄어쓰기·사소한 오타는 자동 허용)';
+
+// 유형 전환 + 유형별 정답 입력 영역 렌더 (q가 있으면 기존 값 채움)
+function qmSetType(t, q) {
+  _qmType = t;
+  document.querySelectorAll('.qm-tab').forEach(b => b.classList.toggle('active', b.dataset.t === t));
+  const area = document.getElementById('qm-answer-area');
+  if (t === 'short') {
+    area.innerHTML = `
+      <div class="field"><label>정답 — 다른 표기도 인정하려면 /로 이어서 (예: 어디에서/어디서)</label>
+        <input type="text" id="qm-answer" value="${esc(q && q.type === 'short' ? q.answer : '')}">
+        <p class="muted" style="margin-top:5px">띄어쓰기·사소한 오타는 자동으로 허용돼요.</p></div>`;
+  } else if (t === 'multi') {
+    area.innerHTML = `
+      <div class="field"><label>정답 칸 — 학생은 순서 상관없이 한 칸에 하나씩 써요</label>
+        <div id="qm-rows"></div>
+        <button type="button" class="qm-add" onclick="qmAddRow()">＋ 칸 추가</button></div>`;
+    const groups = (q && q.type === 'multi' && q.choices) ? q.choices : [[], []];
+    groups.forEach(g => qmAddRow(g.join('/')));
+  } else {
+    area.innerHTML = `
+      <div class="field"><label>보기 — 정답인 보기에 왼쪽 동그라미를 체크하세요</label>
+        <div id="qm-rows"></div>
+        <button type="button" class="qm-add" onclick="qmAddRow()">＋ 보기 추가</button></div>`;
+    const choices = (q && q.type === 'choice' && q.choices) ? q.choices : ['', '', '', ''];
+    const correct = (q && q.type === 'choice') ? Number(q.answer) : -1;
+    choices.forEach((c, i) => qmAddRow(c, i === correct));
+  }
 }
+
+function qmAddRow(value = '', checked = false) {
+  const rows = document.getElementById('qm-rows');
+  const div = document.createElement('div');
+  div.className = 'qm-row';
+  if (_qmType === 'choice') {
+    div.innerHTML = `<input type="radio" name="qm-correct" title="정답으로 지정" ${checked ? 'checked' : ''}>
+      <input type="text" value="${esc(value)}" placeholder="보기 내용">
+      <button type="button" class="rm" onclick="this.parentElement.remove()">✕</button>`;
+  } else {
+    div.innerHTML = `<span class="no"></span>
+      <input type="text" value="${esc(value)}" placeholder="정답 (다른 표기는 /로 구분)">
+      <button type="button" class="rm" onclick="this.parentElement.remove(); qmRenumber()">✕</button>`;
+  }
+  rows.appendChild(div);
+  qmRenumber();
+}
+function qmRenumber() {
+  const rows = document.querySelectorAll('#qm-rows .qm-row .no');
+  rows.forEach((el, i) => el.textContent = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][i] || (i + 1));
+}
+
 function addQuestion() { questionModal(null); }
 function editQuestion(id) { questionModal(_questions.find(x => x.id === id)); }
 
 async function saveQuestion(id) {
-  const type = document.getElementById('qm-type').value;
+  const type = _qmType;
   const body = document.getElementById('qm-body').value.trim();
   const expl = document.getElementById('qm-expl').value.trim();
-  let answer = document.getElementById('qm-answer').value.trim();
-  let choices = null;
+  let answer, choices = null;
   if (!body) { toast('문제를 입력하세요'); return; }
   if (type === 'choice') {
-    choices = document.getElementById('qm-choices').value.split('\n').map(s => s.trim()).filter(Boolean);
-    const n = parseInt(answer, 10);
-    if (choices.length < 2) { toast('보기를 2개 이상 입력하세요'); return; }
-    if (!(n >= 1 && n <= choices.length)) { toast(`정답 번호는 1~${choices.length} 사이여야 합니다`); return; }
-    answer = String(n - 1);
+    const rows = [...document.querySelectorAll('#qm-rows .qm-row')]
+      .map(r => ({ text: r.querySelector('input[type=text]').value.trim(), on: r.querySelector('input[type=radio]').checked }))
+      .filter(r => r.text);
+    if (rows.length < 2) { toast('보기를 2개 이상 입력하세요'); return; }
+    const ci = rows.findIndex(r => r.on);
+    if (ci < 0) { toast('정답인 보기의 동그라미를 체크하세요'); return; }
+    choices = rows.map(r => r.text);
+    answer = String(ci);
   } else if (type === 'multi') {
-    const groups = document.getElementById('qm-multi').value.split('\n').map(s => s.trim()).filter(Boolean)
+    const groups = [...document.querySelectorAll('#qm-rows .qm-row input[type=text]')]
+      .map(i => i.value.trim()).filter(Boolean)
       .map(line => line.split('/').map(v => v.trim()).filter(Boolean));
-    if (groups.length < 2) { toast('정답 칸을 2개 이상 입력하세요 (한 줄에 한 칸)'); return; }
+    if (groups.length < 2) { toast('정답 칸을 2개 이상 입력하세요'); return; }
     choices = groups;
     answer = groups.map(g => g[0]).join(', ');
-  } else if (!answer) { toast('정답을 입력하세요'); return; }
+  } else {
+    answer = document.getElementById('qm-answer').value.trim();
+    if (!answer) { toast('정답을 입력하세요'); return; }
+  }
   const row = { quiz_id: _quiz.id, type, body, choices, answer, explanation: expl };
   let error;
   if (id) ({ error } = await sb.from('questions').update(row).eq('id', id));
@@ -410,6 +464,20 @@ async function saveQuestion(id) {
 async function delQuestion(id) {
   if (!confirm('이 문항을 삭제할까요?')) return;
   await sb.from('questions').delete().eq('id', id);
+  await loadQuestions(); render();
+}
+
+async function moveQuestion(id, dir) {
+  const idx = _questions.findIndex(x => x.id === id);
+  const other = _questions[idx + dir];
+  if (!other) return;
+  const a = _questions[idx];
+  let sa = a.sort, sb2 = other.sort;
+  if (sa === sb2) sb2 = sa + dir;  // sort 값이 겹쳐 있던 경우 보정
+  await Promise.all([
+    sb.from('questions').update({ sort: sb2 }).eq('id', a.id),
+    sb.from('questions').update({ sort: sa }).eq('id', other.id),
+  ]);
   await loadQuestions(); render();
 }
 
