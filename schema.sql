@@ -60,7 +60,15 @@ create table answers (
   is_review boolean not null default false   -- 복습 재출제 문항 여부 (본 퀴즈 점수에 미포함)
 );
 
+-- 교사 전용 설정 (예: roster = 출석 번호 배열 — 결과 화면 미제출자 표시용)
+create table app_settings (
+  key text primary key,
+  value jsonb not null
+);
+
 -- ── RLS ──────────────────────────────────────────────
+alter table app_settings enable row level security;
+create policy t_all on app_settings for all to authenticated using (true) with check (true);
 alter table subjects  enable row level security;
 alter table units     enable row level security;
 alter table lessons   enable row level security;

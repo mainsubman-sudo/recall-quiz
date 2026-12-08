@@ -623,14 +623,65 @@ function copyAiPrompt() {
 }
 
 // ── 결과 보기 ────────────────────────────────
-async function showResults() {
+let _pollTimer = null;
+let _roster = undefined;   // 출석 번호 배열 (undefined = 미로드, null = 미설정)
+
+async function loadRoster() {
+  const { data } = await sb.from('app_settings').select('value').eq('key', 'roster').maybeSingle();
+  _roster = data ? data.value : null;
+}
+function parseRoster(text) {
+  const out = new Set();
+  for (const part of String(text).split(',')) {
+    const m = part.trim().match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m) { for (let i = +m[1]; i <= +m[2]; i++) out.add(i); }
+    else if (/^\d+$/.test(part.trim())) out.add(+part.trim());
+  }
+  return [...out].filter(n => n >= 1 && n <= 99).sort((a, b) => a - b);
+}
+function rosterToText(nums) {
+  const parts = [];
+  for (let i = 0; i < nums.length; i++) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    parts.push(j > i ? `${nums[i]}-${nums[j]}` : String(nums[i]));
+    i = j;
+  }
+  return parts.join(', ');
+}
+async function setRoster() {
+  const t = prompt('우리 반 출석 번호를 입력하세요.\n예: 1-24  /  결번이 있으면: 1-12, 14-25', _roster ? rosterToText(_roster) : '1-24');
+  if (t === null) return;
+  const nums = parseRoster(t);
+  if (!nums.length) { toast('형식을 확인하세요 (예: 1-24)'); return; }
+  const { error } = await sb.from('app_settings').upsert({ key: 'roster', value: nums });
+  if (error) { toast(error.message); return; }
+  _roster = nums; render();
+  toast(`출석 번호 ${nums.length}명 저장됨`);
+}
+
+async function fetchResults(quiz) {
   const [{ data: attempts }, { data: answers }] = await Promise.all([
-    sb.from('attempts').select('*').eq('quiz_id', _quiz.id).order('submitted_at', { ascending: false }),
-    sb.from('answers').select('*, attempts!inner(quiz_id)').eq('attempts.quiz_id', _quiz.id),
+    sb.from('attempts').select('*').eq('quiz_id', quiz.id).order('submitted_at', { ascending: false }),
+    sb.from('answers').select('*, attempts!inner(quiz_id)').eq('attempts.quiz_id', quiz.id),
   ]);
-  _results = { attempts: attempts || [], answers: answers || [] };
-  const keepQuiz = _quiz; _quiz = null; _results.quiz = keepQuiz;
+  _results = { attempts: attempts || [], answers: answers || [], quiz, at: new Date() };
+}
+
+async function showResults() {
+  const quiz = _quiz;
+  if (_roster === undefined) await loadRoster();
+  await fetchResults(quiz);
+  _quiz = null;
   render();
+  // 실시간 갱신: 결과 화면이 열려 있는 동안 10초마다 재조회
+  if (_pollTimer) clearInterval(_pollTimer);
+  _pollTimer = setInterval(async () => {
+    if (!_results) { clearInterval(_pollTimer); _pollTimer = null; return; }
+    const q = _results.quiz;
+    await fetchResults(q);
+    if (_results && !document.querySelector('.modal-overlay')) render();  // 모달 편집 중엔 화면 유지
+  }, 10000);
 }
 function renderResults() {
   const pane = document.getElementById('main-pane');
@@ -646,13 +697,30 @@ function renderResults() {
     byQ[an.question_id] = byQ[an.question_id] || { ok: 0, n: 0 };
     byQ[an.question_id].n++; if (an.is_correct) byQ[an.question_id].ok++;
   });
+  // 미제출자 계산 (출석 번호 설정 기준)
+  const doneNums = new Set(rows.map(a => Number(a.student_code)));
+  const missing = _roster ? _roster.filter(n => !doneNums.has(n)) : null;
+  const liveBar = _roster
+    ? `<div style="margin-bottom:10px; padding:10px 12px; border-radius:10px; background:${missing.length ? '#fef3c7' : '#d1fae5'}; font-size:14px">
+        <b>제출 ${_roster.length - missing.length} / ${_roster.length}</b>
+        ${missing.length
+          ? ` · 미제출: ${missing.map(n => `<b>${n}</b>`).join(', ')}번`
+          : ' · 전원 제출 완료 🎉'}
+        <span class="muted" style="float:right">⟳ 10초마다 자동 갱신 (${_results.at.toLocaleTimeString('ko-KR')})</span>
+      </div>`
+    : `<div style="margin-bottom:10px; padding:10px 12px; border-radius:10px; background:#f3f4f6; font-size:13.5px">
+        출석 번호를 설정하면 <b>미제출 학생</b>이 실시간으로 표시됩니다.
+        <button class="btn btn-sm" onclick="setRoster()">번호 설정</button>
+      </div>`;
   pane.innerHTML = `
     <div class="card">
       <div class="toolbar">
         <button class="btn btn-sm" onclick="_quiz=_results.quiz; _results=null; render()">← 퀴즈 편집</button>
         <h2 style="margin:0; flex:1">결과 — ${esc(quiz.title)}</h2>
+        ${_roster ? '<button class="btn btn-sm" onclick="setRoster()">번호 설정</button>' : ''}
         <button class="btn btn-sm" onclick="exportResultsForAi()">AI 분석용 복사</button>
       </div>
+      ${liveBar}
       <p class="muted" style="margin-bottom:10px">응시 ${attempts.length}회 · 학생 ${rows.length}명 (학생별 최신 시도 기준)</p>
       <table>
         <tr><th>번호</th><th>점수</th><th>제출 시각</th><th>재응시</th></tr>
