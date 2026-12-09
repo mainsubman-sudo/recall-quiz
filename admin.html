@@ -251,8 +251,9 @@ async function refreshLessonPills(lessons) {
 
 // ── 퀴즈 편집 ────────────────────────────────
 async function openQuiz(lessonId) {
-  let { data: qs } = await sb.from('quizzes').select('*').eq('lesson_id', lessonId).eq('kind', 'post');
-  let quiz = qs?.[0];
+  let { data: qs } = await sb.from('quizzes').select('*, questions(count)').eq('lesson_id', lessonId).eq('kind', 'post');
+  // 같은 차시에 퀴즈가 여러 개면 문항이 있는 쪽을 우선 (빈 중복 생성 대비)
+  let quiz = (qs || []).sort((a, b) => (b.questions?.[0]?.count || 0) - (a.questions?.[0]?.count || 0))[0];
   if (!quiz) {
     const lesson = _lessons.find(l => l.id === lessonId);
     const ins = await sb.from('quizzes').insert({ lesson_id: lessonId, kind: 'post', title: lesson.name + ' — 수업 후 퀴즈' }).select().single();
