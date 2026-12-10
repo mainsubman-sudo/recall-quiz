@@ -304,7 +304,9 @@ function renderQuizEditor() {
       ? `정답: ${Number(q.answer) + 1}번 (${esc((q.choices || [])[Number(q.answer)] ?? '')})`
       : q.type === 'multi'
         ? `정답 ${(q.choices || []).length}칸 (순서 무관): ${esc((q.choices || []).map(g => g.join('/')).join(' · '))}`
-        : `정답: ${esc(q.answer)}`;
+        : q.type === 'open'
+          ? (q.answer ? `참고 예시: ${esc(q.answer)}` : '(채점 없음 · 자유 서술)')
+          : `정답: ${esc(q.answer)}`;
     div.innerHTML = `
       <div class="q-head">
         <span class="q-no">${i + 1}.</span>
@@ -315,7 +317,7 @@ function renderQuizEditor() {
         <button class="btn btn-sm btn-danger" onclick="delQuestion('${q.id}')">삭제</button>
       </div>
       <div class="q-meta">
-        ${q.type === 'choice' ? (q.choices || []).map((c, ci) => `${ci + 1}) ${esc(c)}`).join(' &nbsp; ') + '<br>' : `<span class="pill">${q.type === 'multi' ? '복수 단답형' : '단답형'}</span><br>`}
+        ${q.type === 'choice' ? (q.choices || []).map((c, ci) => `${ci + 1}) ${esc(c)}`).join(' &nbsp; ') + '<br>' : `<span class="pill">${q.type === 'multi' ? '복수 단답형' : q.type === 'open' ? '서술형(채점 없음)' : '단답형'}</span><br>`}
         <span class="q-ans">${ansText}</span>
         ${q.explanation ? ' · 해설: ' + esc(q.explanation) : ''}
       </div>`;
@@ -407,6 +409,7 @@ function questionModal(q) {
       <button type="button" class="qm-tab" data-t="short" onclick="qmSetType('short')">단답형</button>
       <button type="button" class="qm-tab" data-t="multi" onclick="qmSetType('multi')">복수 단답형</button>
       <button type="button" class="qm-tab" data-t="choice" onclick="qmSetType('choice')">선택형</button>
+      <button type="button" class="qm-tab" data-t="open" onclick="qmSetType('open')">서술형</button>
     </div>
     <div class="field"><label>문제 (줄바꿈 그대로 표시됩니다)</label><textarea id="qm-body">${esc(q.body)}</textarea></div>
     <div id="qm-answer-area"></div>
@@ -423,7 +426,12 @@ function qmSetType(t, q) {
   _qmType = t;
   document.querySelectorAll('.qm-tab').forEach(b => b.classList.toggle('active', b.dataset.t === t));
   const area = document.getElementById('qm-answer-area');
-  if (t === 'short') {
+  if (t === 'open') {
+    area.innerHTML = `
+      <div class="field"><label>참고 예시 답안 (선택) — 제출 후 학생에게 보여줘요</label>
+        <input type="text" id="qm-answer" value="${esc(q && q.type === 'open' ? q.answer : '')}">
+        <p class="muted" style="margin-top:5px">채점하지 않는 글쓰기(WTL) 문항이에요. 점수·복습 재출제에서 제외되고, 학생 답은 결과 화면에서 읽을 수 있어요.</p></div>`;
+  } else if (t === 'short') {
     area.innerHTML = `
       <div class="field"><label>정답 — 다른 표기도 인정하려면 /로 이어서 (예: 어디에서/어디서)</label>
         <input type="text" id="qm-answer" value="${esc(q && q.type === 'short' ? q.answer : '')}">
@@ -492,6 +500,8 @@ async function saveQuestion(id) {
     if (groups.length < 2) { toast('정답 칸을 2개 이상 입력하세요'); return; }
     choices = groups;
     answer = groups.map(g => g[0]).join(', ');
+  } else if (type === 'open') {
+    answer = document.getElementById('qm-answer').value.trim();  // 예시 답안 (없어도 됨)
   } else {
     answer = document.getElementById('qm-answer').value.trim();
     if (!answer) { toast('정답을 입력하세요'); return; }
@@ -617,7 +627,7 @@ async function doImportJson() {
   let sort = _questions.length ? Math.max(..._questions.map(x => x.sort)) + 1 : 0;
   const rows = [];
   for (const it of arr) {
-    const type = ['short', 'multi', 'choice'].includes(it.type) ? it.type : 'choice';
+    const type = ['short', 'multi', 'choice', 'open'].includes(it.type) ? it.type : 'choice';
     if (!it.body) { toast('body 누락 문항이 있습니다'); return; }
     let choices = null, answer;
     if (type === 'multi') {
@@ -627,6 +637,8 @@ async function doImportJson() {
     } else if (type === 'choice') {
       if (it.answer === undefined) { toast('answer 누락 문항이 있습니다'); return; }
       choices = (it.choices || []).map(String); answer = String(Number(it.answer));
+    } else if (type === 'open') {
+      answer = it.answer === undefined ? '' : String(it.answer);
     } else {
       if (it.answer === undefined) { toast('answer 누락 문항이 있습니다'); return; }
       answer = Array.isArray(it.answer) ? it.answer.map(String).join('/') : String(it.answer);
@@ -678,12 +690,14 @@ ${lessonNames}
 - 이 차시의 핵심 개념을 기억에서 꺼내게 하는 문제, 흔한 오개념을 오답 보기로 활용
 - 각 문항에 1~2문장의 해설 포함
 - 단답형 answer에 허용할 다른 표기가 있으면 "정답/허용표기"처럼 /로 이어서. 띄어쓰기·사소한 오타는 시스템이 자동 허용하므로 신경 쓰지 않아도 됨
+- 마지막에 서술형(채점 없음) 1문항: 배운 개념을 자기 말로 요약·적용·연결하는 짧은 글쓰기(WTL). answer에는 참고 예시를
 - 아래 JSON 배열 형식으로만 출력:
 
 [
   {"type":"short","body":"문제","answer":"정답/허용표기","explanation":"해설"},
   {"type":"multi","body":"~ 여섯 가지를 모두 쓰세요.","answers":[["누가"],["언제"],["어디에서","어디서"],["무엇을"],["어떻게"],["왜"]],"explanation":"해설"},
-  {"type":"choice","body":"문제","choices":["보기1","보기2","보기3","보기4"],"answer":0,"explanation":"해설"}
+  {"type":"choice","body":"문제","choices":["보기1","보기2","보기3","보기4"],"answer":0,"explanation":"해설"},
+  {"type":"open","body":"오늘 배운 ~을 자기 말로/자기 경험에 적용해 써 보세요.","answer":"참고 예시(선택)"}
 ]
 (multi의 answers는 칸별 배열 — 안쪽 배열은 그 칸의 허용 표기들, 학생 답은 순서 무관 채점. choice의 answer는 0부터 시작하는 정답 인덱스)
 
@@ -762,11 +776,13 @@ function renderResults() {
   const rows = Object.values(latest).sort((a, b) => Number(a.student_code) - Number(b.student_code));
   // 문항별 정답률 (최신 시도 기준)
   const latestIds = new Set(rows.map(a => a.id));
+  const openIds = new Set(_questions.filter(q => q.type === 'open').map(q => q.id));
   const byQ = {};
-  answers.filter(an => latestIds.has(an.attempt_id)).forEach(an => {
+  answers.filter(an => latestIds.has(an.attempt_id) && !openIds.has(an.question_id)).forEach(an => {
     byQ[an.question_id] = byQ[an.question_id] || { ok: 0, n: 0 };
     byQ[an.question_id].n++; if (an.is_correct) byQ[an.question_id].ok++;
   });
+  const attemptOwner = {}; rows.forEach(a => attemptOwner[a.id] = a.student_code);
   // 미제출자 계산 (출석 번호 설정 기준)
   const doneNums = new Set(rows.map(a => Number(a.student_code)));
   const missing = _roster ? _roster.filter(n => !doneNums.has(n)) : null;
@@ -802,6 +818,16 @@ function renderResults() {
         </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 제출이 없습니다</td></tr>'}
       </table>
     </div>
+    ${_questions.filter(q => q.type === 'open').map(q => {
+      const resp = answers.filter(an => an.question_id === q.id && latestIds.has(an.attempt_id) && (an.response || '').trim())
+        .map(an => ({ n: Number(attemptOwner[an.attempt_id]), t: an.response }))
+        .sort((a, b) => a.n - b.n);
+      return `
+        <div class="card">
+          <h2>✍️ 서술형 응답 — ${esc(q.body.split('\n')[0].slice(0, 40))}</h2>
+          ${resp.length ? resp.map(r2 => `<div style="padding:7px 4px; border-bottom:1px solid var(--line); font-size:14px; white-space:pre-line"><b>${r2.n}번</b> · ${esc(r2.t)}</div>`).join('') : '<p class="muted">아직 응답이 없습니다</p>'}
+        </div>`;
+    }).join('')}
     ${(() => {
       const refl = {};
       attempts.forEach(a => { if (a.reflection && !refl[a.student_code]) refl[a.student_code] = a.reflection; });
@@ -822,6 +848,7 @@ function renderResults() {
 }
 function _resultsQuestionRows(byQ) {
   return _questions.map((q, i) => {
+    if (q.type === 'open') return `<tr><td>${i + 1}</td><td>${esc(q.body.split('\n')[0])}</td><td class="muted">서술형</td></tr>`;
     const st = byQ[q.id] || { ok: 0, n: 0 };
     const rate = st.n ? Math.round(st.ok / st.n * 100) : null;
     return `<tr><td>${i + 1}</td><td>${esc(q.body)}</td>
@@ -841,6 +868,7 @@ function exportResultsForAi() {
       const an = ans.find(x => x.question_id === q.id);
       if (!an) return `${i + 1}:무응답`;
       const resp = q.type === 'choice' ? ((q.choices || [])[Number(an.response)] ?? an.response) : an.response;
+      if (q.type === 'open') return `${i + 1}:[서술]"${resp}"`;
       return `${i + 1}:"${resp}"${an.is_correct ? 'O' : 'X'}`;
     });
     lines.push(`${a.student_code}번 (${a.score}/${a.total}) ${parts.join(', ')}`);

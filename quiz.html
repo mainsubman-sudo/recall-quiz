@@ -169,6 +169,10 @@ function questionCard(q, i, isReview) {
         <input type="text" oninput="${store}['${q.id}'][${bi}]=this.value">
       </div>`).join('') + `</div>
       <p class="muted" style="margin-top:7px">한 칸에 하나씩, 순서는 상관없어요.</p>`;
+  } else if (q.type === 'open') {
+    inputHtml = `<textarea placeholder="자유롭게 써 보세요 (채점하지 않아요)" maxlength="500"
+      style="width:100%; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:15px; font-family:inherit; min-height:72px; resize:vertical"
+      oninput="${store}['${q.id}']=this.value"></textarea>`;
   } else {
     inputHtml = `<input type="text" placeholder="답을 입력하세요" oninput="${store}['${q.id}']=this.value">`;
   }
@@ -234,6 +238,17 @@ function choiceText(q, v) {
 }
 
 function resultCard(res, i, q) {
+  // 서술형(WTL): 채점 없음 — 쓴 글 + 예시 답안만 보여줌
+  if (q.type === 'open' || res.correct === null) {
+    return `
+      <div class="result-q" style="background:var(--pri-soft)">
+        <span class="tag" style="color:var(--pri)">✍️ 내 생각 쓰기</span>
+        <div class="q-body" style="margin:6px 0"><span class="q-no">${i + 1}.</span>${esc(q.body || '')}</div>
+        <div style="font-size:14px; white-space:pre-line">${res.response && res.response.trim() ? esc(res.response) : '<i>(쓰지 않았어요)</i>'}</div>
+        ${res.answer ? `<div class="expl">💡 참고 예시: ${esc(res.answer)}</div>` : ''}
+        ${res.explanation ? `<div class="expl">${esc(res.explanation)}</div>` : ''}
+      </div>`;
+  }
   let answerHtml;
   if (res.detail && Array.isArray(res.detail)) {
     // 복수 단답형: 칸(정답)별 O/X

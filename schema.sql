@@ -35,9 +35,9 @@ create table questions (
   id uuid primary key default gen_random_uuid(),
   quiz_id uuid not null references quizzes(id) on delete cascade,
   sort int not null default 0,
-  type text not null default 'choice' check (type in ('choice','short','multi')),
+  type text not null default 'choice' check (type in ('choice','short','multi','open')),
   body text not null,
-  choices jsonb,                      -- 선택형: ["보기1",...] / 복수단답형: [["정답","허용표기"],...] (칸별 허용 묶음)
+  choices jsonb,                      -- 선택형: ["보기1",...] / 복수단답형: [["정답","허용표기"],...] / 서술형(open): 사용 안 함
   answer text not null,               -- 선택형: 정답 인덱스 문자열("0"), 단답형: 정답 텍스트
   explanation text not null default ''
 );
@@ -196,8 +196,18 @@ begin
   returning id into v_attempt_id;
 
   for v_q in select * from questions where quiz_id = p_quiz_id order by sort loop
-    v_total := v_total + 1;
     v_detail := null;
+    -- 서술형(WTL): 채점·점수 제외, 복습 재출제 비대상(is_correct=true로 기록)
+    if v_q.type = 'open' then
+      v_resp := coalesce(p_responses ->> v_q.id::text, '');
+      insert into answers (attempt_id, question_id, response, is_correct)
+      values (v_attempt_id, v_q.id, v_resp, true);
+      v_results := v_results || jsonb_build_object(
+        'question_id', v_q.id, 'correct', null, 'response', v_resp,
+        'answer', v_q.answer, 'explanation', v_q.explanation, 'detail', null);
+      continue;
+    end if;
+    v_total := v_total + 1;
     if v_q.type = 'multi' then
       v_multi := grade_multi(v_q.choices, p_responses -> v_q.id::text);
       v_correct := (v_multi ->> 'correct')::boolean;
@@ -222,7 +232,7 @@ begin
 
   for v_key in select jsonb_object_keys(p_review_responses) loop
     select * into v_q from questions where id = v_key::uuid and quiz_id <> p_quiz_id;
-    if not found then continue; end if;
+    if not found or v_q.type = 'open' then continue; end if;
     v_detail := null;
     if v_q.type = 'multi' then
       v_multi := grade_multi(v_q.choices, p_review_responses -> v_key);
