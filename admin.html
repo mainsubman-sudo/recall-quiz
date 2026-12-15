@@ -177,6 +177,7 @@ function render() {
       <h1>📚 인출 퀴즈 관리</h1>
       <div class="spacer"></div>
       <span class="who">${esc(_user.email)}</span>
+      <button class="btn btn-sm" onclick="showQr(APP_BASE_URL + 'quiz.html', '인출 퀴즈 학생 포털', '학생이 즐겨찾기해 두면 QR을 매번 배부할 필요가 없어요 — 접속하면 공개된 퀴즈 목록이 보여요')">포털 QR</button>
       <button class="btn btn-sm" onclick="changePwModal()">비밀번호 변경</button>
       <button class="btn btn-sm" onclick="logout()">로그아웃</button>
     </header>
@@ -377,14 +378,14 @@ async function togglePublish() {
 }
 function copyLink(link) { navigator.clipboard.writeText(link).then(() => toast('링크 복사됨')); }
 
-function showQr(link) {
+function showQr(link, title, subtitle) {
   const qr = qrcode(0, 'M');
   qr.addData(link);
   qr.make();
   const svg = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
   openModal(`
-    <h3 style="text-align:center">${esc(_quiz.title)}</h3>
-    <p class="muted" style="text-align:center; margin-bottom:12px">카메라로 QR 코드를 찍으면 바로 퀴즈로 이동해요</p>
+    <h3 style="text-align:center">${esc(title || _quiz.title)}</h3>
+    <p class="muted" style="text-align:center; margin-bottom:12px">${esc(subtitle || '카메라로 QR 코드를 찍으면 바로 퀴즈로 이동해요')}</p>
     <div style="display:flex; justify-content:center">
       <div style="width:min(70vw, 340px); background:#fff; padding:8px">${svg}</div>
     </div>

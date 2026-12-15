@@ -79,7 +79,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const app = document.getElementById('app');
 
 async function init() {
-  if (!quizId) { app.innerHTML = '<div class="card"><p>퀴즈 주소가 올바르지 않습니다. 선생님께 받은 링크로 접속하세요.</p></div>'; return; }
+  if (!quizId) { await renderPortal(); return; }
   const [{ data: quiz }, { data: qs }] = await Promise.all([
     sb.from('quizzes').select('*').eq('id', quizId).maybeSingle(),
     sb.from('quiz_questions_public').select('*').eq('quiz_id', quizId).order('sort'),
@@ -89,6 +89,32 @@ async function init() {
   // 번호가 기기에 저장돼 있으면 입력 화면 생략 — 새로고침해도 기록 화면으로 바로 복귀
   if (_code) await startWithCode(_code);
   else renderEntry();
+}
+
+// 포털: 주소에 퀴즈 ID가 없으면 공개된 퀴즈 목록 — 학생은 이 주소 하나만 알면 됨
+async function renderPortal() {
+  const { data: qs } = await sb.from('quizzes')
+    .select('id, title, created_at, lessons(name, units(name, subjects(name)))')
+    .eq('status', 'published')
+    .order('created_at', { ascending: false })
+    .limit(12);
+  const items = (qs || []).map(q => {
+    const subj = q.lessons?.units?.subjects?.name || '';
+    return `
+      <div class="card" style="cursor:pointer" onclick="location.href='quiz.html?id=${q.id}'">
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:5px">
+          <span style="font-size:11.5px; padding:2px 9px; border-radius:99px; background:var(--pri-soft); color:var(--pri); font-weight:700">${esc(subj)}</span>
+          <span class="muted" style="font-size:12px">${esc(q.lessons?.name || '')}</span>
+        </div>
+        <div style="font-size:15.5px; font-weight:500">${esc(q.title)} <span style="float:right; color:var(--sub)">›</span></div>
+      </div>`;
+  }).join('');
+  app.innerHTML = `
+    <div class="card">
+      <h1>📚 인출 퀴즈</h1>
+      <p class="muted">풀 퀴즈를 골라 누르세요. 가장 최근 퀴즈가 맨 위에 있어요.${_code ? ` (${esc(_code)}번)` : ''}</p>
+    </div>
+    ${items || '<div class="card"><p class="muted">지금 풀 수 있는 퀴즈가 없어요.</p></div>'}`;
 }
 
 function renderEntry() {
