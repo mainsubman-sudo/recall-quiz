@@ -371,7 +371,9 @@ async function gatherUnitQuestions() {
 async function togglePublish() {
   const next = _quiz.status === 'published' ? 'draft' : 'published';
   if (next === 'published' && !_questions.length) { toast('문항이 없어 공개할 수 없습니다'); return; }
-  const { error } = await sb.from('quizzes').update({ status: next }).eq('id', _quiz.id);
+  const patch = { status: next };
+  if (next === 'published') patch.published_at = new Date().toISOString();  // 포털 최신순 정렬 기준
+  const { error } = await sb.from('quizzes').update(patch).eq('id', _quiz.id);
   if (error) { toast(error.message); return; }
   _quiz.status = next; render();
   toast(next === 'published' ? '공개되었습니다 — 학생 링크를 복사해 배포하세요' : '비공개로 전환');

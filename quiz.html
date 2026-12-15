@@ -94,9 +94,9 @@ async function init() {
 // 포털: 주소에 퀴즈 ID가 없으면 공개된 퀴즈 목록 — 학생은 이 주소 하나만 알면 됨
 async function renderPortal() {
   const { data: qs } = await sb.from('quizzes')
-    .select('id, title, created_at, lessons(name, units(name, subjects(name)))')
+    .select('id, title, published_at, lessons(name, units(name, subjects(name)))')
     .eq('status', 'published')
-    .order('created_at', { ascending: false })
+    .order('published_at', { ascending: false, nullsFirst: false })
     .limit(12);
   const items = (qs || []).map(q => {
     const subj = q.lessons?.units?.subjects?.name || '';

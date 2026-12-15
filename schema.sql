@@ -28,6 +28,7 @@ create table quizzes (
   kind text not null default 'post' check (kind in ('pre','post','d1')),
   title text not null default '',
   status text not null default 'draft' check (status in ('draft','published','closed')),
+  published_at timestamptz,                  -- 공개 시점 (포털 최신순 정렬 기준, 공개할 때마다 갱신)
   created_at timestamptz not null default now()
 );
 
