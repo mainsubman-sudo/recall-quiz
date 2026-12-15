@@ -166,7 +166,7 @@ begin
   return jsonb_build_object('correct', all_ok and n > 0, 'detail', detail);
 end$f$;
 
-create or replace function submit_attempt(p_quiz_id uuid, p_student_code text, p_responses jsonb, p_review_responses jsonb default '{}'::jsonb)
+create or replace function submit_attempt(p_quiz_id uuid, p_student_code text, p_responses jsonb, p_review_responses jsonb default '{}'::jsonb, p_reflection text default null)
 returns jsonb
 language plpgsql security definer set search_path = public as $f$
 declare
@@ -192,8 +192,8 @@ begin
     raise exception 'invalid_student_code';
   end if;
 
-  insert into attempts (quiz_id, student_code)
-  values (p_quiz_id, p_student_code)
+  insert into attempts (quiz_id, student_code, reflection)
+  values (p_quiz_id, p_student_code, nullif(left(trim(coalesce(p_reflection, '')), 500), ''))
   returning id into v_attempt_id;
 
   for v_q in select * from questions where quiz_id = p_quiz_id order by sort loop
@@ -310,7 +310,7 @@ returns jsonb
 language sql security definer set search_path = public as $f$
   select coalesce(jsonb_agg(jsonb_build_object(
     'attempt_id', a.id, 'score', a.score, 'total', a.total,
-    'submitted_at', a.submitted_at,
+    'submitted_at', a.submitted_at, 'reflection', a.reflection,
     'results', (
       select jsonb_agg(jsonb_build_object(
         'question_id', ans.question_id, 'correct', ans.is_correct,
@@ -324,7 +324,7 @@ language sql security definer set search_path = public as $f$
   where a.quiz_id = p_quiz_id and a.student_code = norm_student_code(p_student_code);
 $f$;
 
-grant execute on function submit_attempt(uuid, text, jsonb, jsonb) to anon, authenticated;
+grant execute on function submit_attempt(uuid, text, jsonb, jsonb, text) to anon, authenticated;
 grant execute on function get_my_attempts(uuid, text) to anon, authenticated;
 grant execute on function get_review_questions(uuid, text) to anon, authenticated;
 
