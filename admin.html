@@ -773,15 +773,16 @@ async function showResults() {
 function renderResults() {
   const pane = document.getElementById('main-pane');
   const { attempts, answers, quiz } = _results;
-  // 학생별 최신 시도만
-  const latest = {};
-  [...attempts].reverse().forEach(a => latest[a.student_code] = a);
-  const rows = Object.values(latest).sort((a, b) => Number(a.student_code) - Number(b.student_code));
-  // 문항별 정답률 (최신 시도 기준)
-  const latestIds = new Set(rows.map(a => a.id));
+  // 진단은 '첫 시도' 기준 (재응시로 점수가 가려지지 않게), 최신 점수는 보조 표시
+  const latest = {}, first = {};
+  [...attempts].reverse().forEach(a => latest[a.student_code] = a);  // 최신
+  attempts.forEach(a => first[a.student_code] = a);                  // 내림차순이므로 마지막 대입 = 첫 시도
+  const rows = Object.values(first).sort((a, b) => Number(a.student_code) - Number(b.student_code));
+  const latestIds = new Set(Object.values(latest).map(a => a.id));
+  const firstIds = new Set(rows.map(a => a.id));
   const openIds = new Set(_questions.filter(q => q.type === 'open').map(q => q.id));
   const byQ = {};
-  answers.filter(an => latestIds.has(an.attempt_id) && !openIds.has(an.question_id)).forEach(an => {
+  answers.filter(an => firstIds.has(an.attempt_id) && !openIds.has(an.question_id)).forEach(an => {
     byQ[an.question_id] = byQ[an.question_id] || { ok: 0, n: 0 };
     byQ[an.question_id].n++; if (an.is_correct) byQ[an.question_id].ok++;
   });
@@ -810,15 +811,19 @@ function renderResults() {
         <button class="btn btn-sm" onclick="exportResultsForAi()">AI 분석용 복사</button>
       </div>
       ${liveBar}
-      <p class="muted" style="margin-bottom:10px">응시 ${attempts.length}회 · 학생 ${rows.length}명 (학생별 최신 시도 기준)</p>
+      <p class="muted" style="margin-bottom:10px">응시 ${attempts.length}회 · 학생 ${rows.length}명 · <b>점수·정답률은 첫 시도 기준</b> (재응시로 올라간 점수는 '최신' 열에)</p>
       <table>
-        <tr><th>번호</th><th>점수</th><th>제출 시각</th><th>재응시</th></tr>
-        ${rows.map(a => `<tr>
+        <tr><th>번호</th><th>첫 시도</th><th>최신</th><th>재응시</th><th>첫 제출 시각</th></tr>
+        ${rows.map(a => {
+          const l = latest[a.student_code];
+          const retakes = attempts.filter(x => x.student_code === a.student_code).length - 1;
+          return `<tr>
           <td>${esc(a.student_code)}번</td>
           <td class="${a.score === a.total ? 'ok' : (a.score / a.total < 0.6 ? 'bad' : '')}">${a.score}/${a.total}</td>
+          <td class="${l.score === l.total ? 'ok' : ''}">${retakes ? `${l.score}/${l.total}` : '—'}</td>
+          <td>${retakes}회</td>
           <td>${new Date(a.submitted_at).toLocaleString('ko-KR')}</td>
-          <td>${attempts.filter(x => x.student_code === a.student_code).length - 1}회</td>
-        </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 제출이 없습니다</td></tr>'}
+        </tr>`; }).join('') || '<tr><td colspan="5" class="muted">아직 제출이 없습니다</td></tr>'}
       </table>
     </div>
     ${_questions.filter(q => q.type === 'open').map(q => {
@@ -842,7 +847,7 @@ function renderResults() {
         </div>` : '';
     })()}
     <div class="card">
-      <h2>문항별 정답률</h2>
+      <h2>문항별 정답률 (첫 시도 기준)</h2>
       <table>
         <tr><th>#</th><th>문제</th><th>정답률</th></tr>
         ${_resultsQuestionRows(byQ)}
@@ -861,10 +866,10 @@ function _resultsQuestionRows(byQ) {
 function exportResultsForAi() {
   const { attempts, answers, quiz } = _results;
   const latest = {};
-  [...attempts].reverse().forEach(a => latest[a.student_code] = a);
+  attempts.forEach(a => latest[a.student_code] = a);  // 첫 시도 기준 (진단 목적)
   const lines = [`퀴즈: ${quiz.title}`, ''];
   _questions.forEach((q, i) => lines.push(`문항${i + 1} [${q.type}]: ${q.body} / 정답: ${q.type === 'choice' ? (q.choices || [])[Number(q.answer)] : q.answer}`));
-  lines.push('', '학생별 응답 (번호, 문항번호: 응답 → O/X):');
+  lines.push('', '학생별 응답 — 첫 시도 기준 (번호, 문항번호: 응답 → O/X):');
   Object.values(latest).forEach(a => {
     const ans = answers.filter(x => x.attempt_id === a.id);
     const parts = _questions.map((q, i) => {

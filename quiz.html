@@ -99,7 +99,7 @@ async function renderPortal() {
     .eq('status', 'published')
     .order('published_at', { ascending: false, nullsFirst: false })
     .limit(12);
-  const items = (qs || []).map(q => {
+  const items = (qs || []).filter(q => q.lessons?.units?.subjects?.name !== '내 공부').map(q => {
     const subj = q.lessons?.units?.subjects?.name || '';
     return `
       <div class="card" style="cursor:pointer" onclick="location.href='quiz.html?id=${q.id}'">
